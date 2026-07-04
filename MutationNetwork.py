@@ -135,7 +135,9 @@ def read_vcf(vcf_filename):
 
 
 def initial_intervals(sorted_intervals, mutation):
-	mutants = set()
+	mutants = set()	
+	if len(sorted_intervals) == 0:
+		return mutants
 	
 	for i in sorted_intervals[ (mutation >= sorted_intervals[:, 0]) \
 			& (mutation < sorted_intervals[:, 1] )]:
@@ -159,6 +161,8 @@ def read_genes(gtf_filename):
 
 def find_driver_overlaps(genes, intervals):
 	
+	if len(intervals) == 0:
+		return dict()
 	gene_interval = dict()
 	
 	np_genes = genes[["Start", "End", "gene_number"]].copy()
@@ -194,24 +198,32 @@ def find_driver_overlaps(genes, intervals):
 def counter(array, initials, gene_interval, genes_array):
 	paths = {0: 0}
 	queue = deque({0})
+	next_edge_queue = deque({"overlap"})
 	
 	for i in initials:
 		paths[i] = 1
 		queue.append(i)
+		next_edge_queue.append("interact")
 	queue.popleft()
+	next_edge_queue.popleft()
 	
 	while queue:
 		current = queue.popleft()
 		current_dist = paths[current]
+		next_edge = next_edge_queue.popleft()
 		
-		for neighbor in array[current]:
-			# If the neighbor hasn't been visited (distance is still inf)
-			if neighbor not in paths:
-				paths[neighbor] = current_dist + 1
-				queue.append(neighbor)
-		if -current not in paths:
-			paths[-current] = current_dist + 1
-			queue.append(-current)	
+		if next_edge == "overlap": # new
+			for neighbor in array[current]:
+				if neighbor not in paths:
+					paths[neighbor] = current_dist + 1
+					queue.append(neighbor)
+					next_edge_queue.append("interact")
+		
+		if next_edge == "interact": # new
+			if -current not in paths:
+				paths[-current] = current_dist + 1
+				queue.append(-current)	
+				next_edge_queue.append("overlap")	
 	
 	max_range = max(ranges)
 	
@@ -237,15 +249,20 @@ def workerParallelVCF(bedpe_filenames, vcf_filename):
 		base_bedpe_name = os.path.basename(bedpe_filename).split(".")[0]
 		bedpe_chromosomes = check_pickle_file(bedpe_filename)
 		
-		for common_chromosome in np.intersect1d(vcf_chromosomes, bedpe_chromosomes):
+		for common_chromosome in np.unique(vcf_chromosomes):
 			t10 = time.time()
 			mutations = vcf_file.loc[ vcf_file.chr == common_chromosome , "pos"].reset_index(drop=True)
-			with open(f".pickles/{base_bedpe_name}_{common_chromosome}_intervals.pickle", "rb") as f:
-				intervals = pickle.load(f)
-			with open(f".pickles/{base_bedpe_name}_{common_chromosome}_array.pickle", "rb") as f:
-				array = pickle.load(f)
-			with open(f".pickles/{base_bedpe_name}_{common_chromosome}_scores.pickle", "rb") as f:
-				scores = pickle.load(f)
+			try:
+				with open(f".pickles/{base_bedpe_name}_{common_chromosome}_intervals.pickle", "rb") as f:
+					intervals = pickle.load(f)
+				with open(f".pickles/{base_bedpe_name}_{common_chromosome}_array.pickle", "rb") as f:
+					array = pickle.load(f)
+				with open(f".pickles/{base_bedpe_name}_{common_chromosome}_scores.pickle", "rb") as f:
+					scores = pickle.load(f)
+			except FileNotFoundError:
+				intervals = np.array([])# np.empty((0,0))
+				array = np.array([])
+				scores = np.array([])
 					
 			f_genes = genes.loc[genes.Chromosome == common_chromosome, :]
 			gene_interval = find_driver_overlaps(f_genes, intervals)
