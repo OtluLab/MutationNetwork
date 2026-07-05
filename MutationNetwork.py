@@ -135,7 +135,7 @@ def read_vcf(vcf_filename):
 
 
 def initial_intervals(sorted_intervals, mutation):
-	mutants = set()	
+	mutants = set()
 	if len(sorted_intervals) == 0:
 		return mutants
 	
@@ -223,7 +223,7 @@ def counter(array, initials, gene_interval, genes_array):
 			if -current not in paths:
 				paths[-current] = current_dist + 1
 				queue.append(-current)	
-				next_edge_queue.append("overlap")	
+				next_edge_queue.append("overlap")
 	
 	max_range = max(ranges)
 	
@@ -246,6 +246,7 @@ def workerParallelVCF(bedpe_filenames, vcf_filename):
 		t11 = time.time()
 		
 		genes_array = np.zeros(( len(ranges) , len(genes.gene_name) ), dtype = int)
+		per_mutation_rows = []
 		base_bedpe_name = os.path.basename(bedpe_filename).split(".")[0]
 		bedpe_chromosomes = check_pickle_file(bedpe_filename)
 		
@@ -260,7 +261,7 @@ def workerParallelVCF(bedpe_filenames, vcf_filename):
 				with open(f".pickles/{base_bedpe_name}_{common_chromosome}_scores.pickle", "rb") as f:
 					scores = pickle.load(f)
 			except FileNotFoundError:
-				intervals = np.array([])# np.empty((0,0))
+				intervals = np.array([])
 				array = np.array([])
 				scores = np.array([])
 					
@@ -279,33 +280,66 @@ def workerParallelVCF(bedpe_filenames, vcf_filename):
 			for index, mutation in mutations.items():
 				gene_interval[0] = set( range_0_genes[index] )
 				initials = initial_intervals(intervals, mutation)
-				counter(array, initials, gene_interval, genes_array)
+				if per_mutation:
+					mutation_array = np.zeros(( len(ranges) , len(genes.gene_name) ), dtype = int)
+					counter(array, initials, gene_interval, mutation_array)
+					mutation_id = f"{common_chromosome}_{mutation}"
+					per_mutation_rows.append((mutation_id, mutation_array))
+				else:
+					counter(array, initials, gene_interval, genes_array)
 		
 		t12 = time.time()
 		print(f"{base_vcf_name} took {t12 - t11: .2f} sec")
 		
-		if "count" in output_format:
-			for i in range(len(ranges)):
-				output_file = f"{output_dir}/gene_similarity_range_{ranges[i]}_count.csv"
-				
-				# Build the full row as a string
-				row_data = ",".join(map(str, genes_array[i, :]))
-				line = f"{base_vcf_name},{row_data}\n"
-				
-				with open(output_file, "a") as f:
-					f.write(line)
+		if per_mutation:
+			if "count" in output_format:
+				for i in range(len(ranges)):
+					output_file = f"{output_dir}/gene_similarity_range_{ranges[i]}_count.csv"
+					
+					lines = []
+					for mutation_id, mutation_array in per_mutation_rows:
+						row_data = ",".join(map(str, mutation_array[i, :]))
+						lines.append(f"{base_vcf_name},{mutation_id},{row_data}\n")
+					
+					with open(output_file, "a") as f:
+						f.writelines(lines)
+			
+			if "binary" in output_format:
+				for i in range(len(ranges)):
+					output_file = f"{output_dir}/gene_similarity_range_{ranges[i]}_binary.csv"
+					
+					lines = []
+					for mutation_id, mutation_array in per_mutation_rows:
+						binary_row = (mutation_array[i, :] > 0).astype(int)
+						row_data = ",".join(map(str, binary_row))
+						lines.append(f"{base_vcf_name},{mutation_id},{row_data}\n")
+					
+					with open(output_file, "a") as f:
+						f.writelines(lines)
 		
-		if "binary" in output_format:
-			genes_array[genes_array > 0] = 1
-			for i in range(len(ranges)):
-				output_file = f"{output_dir}/gene_similarity_range_{ranges[i]}_binary.csv"
-				
-				# Build the full row as a string
-				row_data = ",".join(map(str, genes_array[i, :]))
-				line = f"{base_vcf_name},{row_data}\n"
-				
-				with open(output_file, "a") as f:
-					f.write(line)
+		else:
+			if "count" in output_format:
+				for i in range(len(ranges)):
+					output_file = f"{output_dir}/gene_similarity_range_{ranges[i]}_count.csv"
+					
+					# Build the full row as a string
+					row_data = ",".join(map(str, genes_array[i, :]))
+					line = f"{base_vcf_name},{row_data}\n"
+					
+					with open(output_file, "a") as f:
+						f.write(line)
+			
+			if "binary" in output_format:
+				genes_array[genes_array > 0] = 1
+				for i in range(len(ranges)):
+					output_file = f"{output_dir}/gene_similarity_range_{ranges[i]}_binary.csv"
+					
+					# Build the full row as a string
+					row_data = ",".join(map(str, genes_array[i, :]))
+					line = f"{base_vcf_name},{row_data}\n"
+					
+					with open(output_file, "a") as f:
+						f.write(line)
 
 
 def workerParallelBedpe(bedpe_file_name, vcf_files):
@@ -332,6 +366,9 @@ def main():
 			nargs="?", default=None)
 	parser.add_argument("-r", "--remove_pickles", action="store_true",\
 			help="If True, pickle files will be removed after calulation finished")
+	parser.add_argument("--per_mutation", action="store_true",\
+			help="If set, mutation effects are not summed per sample; each mutation is \
+			output as its own row: SAMPLE,CHR_POS,val1,val2,...")
 	parser.add_argument("--ranges", \
 			help="custom ranges (shortest path from mutation) should be greater than 0 integers",\
 			nargs="?", default = "range(11)")
@@ -351,6 +388,8 @@ def main():
 	print(args.output)
 	print("only-write mode:", end=" ")
 	print(args.only_write)
+	print("per_mutation mode:", end=" ")
+	print(args.per_mutation)
 	print("output_format:", end=" ")
 	print(args.output_format)
 	print("mode:", end=" ")
@@ -366,12 +405,13 @@ def main():
 	else:
 		print("serialVCF")
 	
-	global output_dir, only_write, verbose, genes, ranges, output_format
+	global output_dir, only_write, verbose, genes, ranges, output_format, per_mutation
 	
 	output_format = args.output_format
 	genes = read_genes(args.genes)
 	only_write = args.only_write
 	verbose = args.verbose
+	per_mutation = args.per_mutation
 	
 	ranges = eval(args.ranges)
 	ranges = sorted(list(set(map(int, ranges))))
@@ -385,7 +425,10 @@ def main():
 	if not os.path.isdir(tmp_dir):
 		os.makedirs(tmp_dir)
 	
-	headers = np.array( ["sample", *genes.gene_name] )
+	if per_mutation:
+		headers = np.array( ["sample", "mutation", *genes.gene_name] )
+	else:
+		headers = np.array( ["sample", *genes.gene_name] )
 	if "count" in output_format:
 		for i in range(len(ranges)):
 			np.savetxt( f"{output_dir}/gene_similarity_range_{ranges[i]}_count.csv", \
@@ -432,4 +475,3 @@ def main():
 
 if __name__ == "__main__":
 	main()
-
