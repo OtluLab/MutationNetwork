@@ -147,14 +147,11 @@ def initial_intervals(sorted_intervals, mutation):
 
 
 def read_genes(gtf_filename):
-	genes_gtf = pr.read_gtf(gtf_filename)
-	
-	genes = genes_gtf[["Chromosome", "Start", "End", "Strand", "gene_name"]][(genes_gtf.Feature=="gene")].df
-	
-	genes.drop_duplicates(subset=["gene_name"], ignore_index=True, inplace=True)
-	genes.Chromosome = genes.Chromosome.str.replace("chr", "")
-	
+	genes = pd.read_csv(gtf_filename, sep='\t', header=None, names=['Chromosome', 'Start', 'End', 'gene_name', 'unknown', "strand"])
+	genes.loc[:, "Start"] =  genes.Start - 10000
+	genes.loc[:, "End"] =  genes.End + 10000
 	genes["gene_number"] = genes.index
+	genes["Chromosome"] = genes["Chromosome"].str.replace("chr", "")
 	
 	return genes
 
